@@ -1,0 +1,36 @@
+#ISO_FILE=/home/nome/software/linuxiso/rhel-server-7.9-x86_64-dvd.iso
+#ISO_FILE=/home/nome/software/linuxiso/rhel-8.8-x86_64-dvd.iso
+#ISO_FILE=/home/nome/software/linuxiso/rhel-8.10-x86_64-dvd.iso
+#ISO_FILE=/home/nome/software/linuxiso/OracleLinux-R9-U4-x86_64-dvd.iso
+ISO_FILE=/home/nome/software/linuxiso/OracleLinux-R8-U8-x86_64-dvd.iso
+
+VM_BIN=/usr/bin/virtualbox
+VM_DATA=/home/nome/work/vm
+NODE1_NAME=1928c131
+NODE2_NAME=1928c132
+NODE1_IP=192.168.56.131
+NODE2_IP=192.168.56.132
+NODE_VIP1=192.168.56.133
+NODE_VIP2=192.168.56.134
+RAC_SCAN_IP=192.168.56.135
+GROUP_NAME=19c28-rhel8.8
+SOFT_PATH=/home/nome/software/19crac_software/19.28_patch
+
+DB_NAME=o19
+#19.19
+# GI_RU=35037840
+# GI_MRP=35869815
+# DB_DPBP=35261302
+#19.23
+#GI_RU=36233126
+#GI_MRP=36779399
+#DB_DPBP=36420641
+#
+#19.27
+#GI_RU=37641958
+#GI_MRP=
+#DB_DPBP=37777295
+#19.28
+GI_RU=37957391
+GI_MRP=37277233
+DB_DPBP=38170982

@@ -1,0 +1,119 @@
+修复rhel bug
+
+
+
+
+---第一个方案：
+# systemctl stop firewalld iptables nftables
+# systemctl disable fierwalld iptables nftables
+# systemctl stop libvirtd
+# systemctl disable libvirtd
+reboot
+
+Note that if `nf_nat/ipt_MASQUERADE` module is still loaded after stopping `libvirtd`,
+system reboot is suggested as per module dependencies.
+
+check after reboot:
+[root@19c23db1 ~]# systemctl status firewalld
+● firewalld.service - firewalld - dynamic firewall daemon
+   Loaded: loaded (/usr/lib/systemd/system/firewalld.service; disabled; vendor preset: enabled)
+   Active: inactive (dead)
+     Docs: man:firewalld(1)
+[root@19c23db1 ~]# systemctl status  iptables
+Unit iptables.service could not be found.
+[root@19c23db1 ~]# systemctl status nftables
+● nftables.service - Netfilter Tables
+   Loaded: loaded (/usr/lib/systemd/system/nftables.service; disabled; vendor preset: disabled)
+   Active: inactive (dead)
+     Docs: man:nft(8)
+[root@19c23db1 ~]# systemctl satus iptables
+Unknown operation satus.
+[root@19c23db1 ~]# systemctl status libvirtd
+● libvirtd.service - Virtualization daemon
+   Loaded: loaded (/usr/lib/systemd/system/libvirtd.service; disabled; vendor preset: enabled)
+   Active: inactive (dead)
+     Docs: man:libvirtd(8)
+           https://libvirt.org
+[root@19c23db1 ~]#
+
+
+
+了解libvirt服务：是在linux运行虚拟服务器使用的。可以关闭。 
+
+`libvirtd` 是 Linux 上的虚拟化管理守护进程服务，它负责管理基于 libvirt 库的虚拟化环境。`libvirt` 是一个开源的 API、守护进程和管理工具集合，用于管理虚拟化平台，如 KVM（Kernel-based Virtual Machine）、QEMU、Xen、LXC（Linux Containers）等。
+
+`libvirtd` 提供了一种抽象的方式来管理虚拟机（VM）和容器，可以通过命令行工具（如 `virsh`）或图形界面工具（如 `virt-manager`）与其交互。它允许用户创建、删除、启动、暂停、迁移等操作虚拟机，还可以配置虚拟机的网络、存储和其他资源。
+
+主要功能包括：
+- 管理虚拟机的生命周期（启动、停止、迁移等）
+- 管理虚拟机的网络和存储资源
+- 提供 API 供其他工具和程序调用
+
+在大多数 Linux 发行版中，`libvirtd` 作为一个服务运行，负责与 hypervisor 交互，确保虚拟机的正确操作和管理。
+
+要管理 `libvirtd` 服务，你可以使用以下命令：
+```bash
+sudo systemctl start libvirtd    # 启动服务
+sudo systemctl stop libvirtd     # 停止服务
+sudo systemctl enable libvirtd   # 开机自启动
+sudo systemctl status libvirtd   # 查看服务状态
+```
+
+
+
+----方案2
+[root@19c23db1 stage]# nft list table ip nat
+table ip nat {
+        chain PREROUTING {
+                type nat hook prerouting priority dstnat; policy accept;
+        }
+
+        chain INPUT {
+                type nat hook input priority 100; policy accept;
+        }
+
+        chain POSTROUTING {
+                type nat hook postrouting priority srcnat; policy accept;
+        }
+
+        chain OUTPUT {
+                type nat hook output priority -100; policy accept;
+        }
+}
+[root@19c23db1 stage]# nft delete table ip nat
+[root@19c23db1 stage]# nft list table ip nat
+Error: No such file or directory
+list table ip nat
+              ^^^
+[root@19c23db1 stage]#
+
+
+[root@19c23db2 grid]# nft list table ip nat
+table ip nat {
+        chain PREROUTING {
+                type nat hook prerouting priority dstnat; policy accept;
+        }
+
+        chain INPUT {
+                type nat hook input priority 100; policy accept;
+        }
+
+        chain POSTROUTING {
+                type nat hook postrouting priority srcnat; policy accept;
+        }
+
+        chain OUTPUT {
+                type nat hook output priority -100; policy accept;
+        }
+}
+[root@19c23db2 grid]# nft delete table ip nat
+[root@19c23db2 grid]# nft list table ip nat
+Error: No such file or directory
+list table ip nat
+              ^^^
+[root@19c23db2 grid]#
+
+
+重启后，这些服务还自动运行了。
+
+

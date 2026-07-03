@@ -1,0 +1,254 @@
+节点1打补丁，中间报错。
+ref：https://blog.csdn.net/lihb_ccb/article/details/107870516
+第二个打完后，回到第一个继续resume
+
+############################################################
+报错信息
+############################################################
+
+Start applying binary patch on home /u01/app/19.3.0/grid
+Binary patch applied successfully on home /u01/app/19.3.0/grid
+
+
+Performing postpatch operations on CRS - starting CRS service on home /u01/app/19.3.0/grid
+Failed to start CRS service on home /u01/app/19.3.0/grid
+
+Execution of [GIStartupAction] patch action failed, check log for more details. Failures:
+Patch Target : rac1->/u01/app/19.3.0/grid Type[crs]
+Details: [
+---------------------------Patching Failed---------------------------------
+Command execution failed during patching in home: /u01/app/19.3.0/grid, host: rac1.
+
+
+Verifying SQL patch applicability on home /u01/app/oracle/product/19.3.0/dbhome_1
+SQL patch applicability verified successfully on home /u01/app/oracle/product/19.3.0/dbhome_1
+
+Successfully prepared home /u01/app/oracle/product/19.3.0/dbhome_1 to bring down database service
+
+
+Performing prepatch operations on CRS - bringing down CRS service on home /u01/app/19.3.0/grid
+CRS service brought down successfully on home /u01/app/19.3.0/grid
+Perpatch operation completed successfully on home /u01/app/oracle/product/19.3.0/dbhome_1
+Start applying binary patch on home /u01/app/oracle/product/19.3.0/dbhome_1
+Binary patch applied successfully on home /u01/app/oracle/product/19.3.0/dbhome_1
+
+
+Performing postpatch operation on home /u01/app/oracle/product/19.3.0/dbhome_1
+Postpatch operation completed successfully on home /u01/app/oracle/product/19.3.0/dbhome_1
+
+
+Start applying binary patch on home /u01/app/19.3.0/grid
+Binary patch applied successfully on home /u01/app/19.3.0/grid
+
+
+Performing postpatch operations on CRS - starting CRS service on home /u01/app/19.3.0/grid
+Failed to start CRS service on home /u01/app/19.3.0/grid
+
+Execution of [GIStartupAction] patch action failed, check log for more details. Failures:
+Patch Target : rac1->/u01/app/19.3.0/grid Type[crs]
+Details: [
+---------------------------Patching Failed---------------------------------
+Command execution failed during patching in home: /u01/app/19.3.0/grid, host: rac1.
+Start applying binary patch on home /u01/app/19.3.0/grid
+Binary patch applied successfully on home /u01/app/19.3.0/grid
+
+
+Performing postpatch operations on CRS - starting CRS service on home /u01/app/19.3.0/grid
+Failed to start CRS service on home /u01/app/19.3.0/grid
+
+Execution of [GIStartupAction] patch action failed, check log for more details. Failures:
+Patch Target : rac1->/u01/app/19.3.0/grid Type[crs]
+Details: [
+---------------------------Patching Failed---------------------------------
+Command execution failed during patching in home: /u01/app/19.3.0/grid, host: rac1.
+Command failed:  /u01/app/19.3.0/grid/perl/bin/perl -I/u01/app/19.3.0/grid/perl/lib -I/u01/app/19.3.0/grid/opatchautocfg/db/dbtmp/bootstrap_rac1/patchwork/crs/install -I/u01/app/19.3.0/grid/opatchautocfg/db/dbtmp/bootstrap_rac1/patchwork/xag /u01/app/19.3.0/grid/opatchautocfg/db/dbtmp/bootstrap_rac1/patchwork/crs/install/rootcrs.pl -postpatch
+Command failure output:
+Using configuration parameter file: /u01/app/19.3.0/grid/opatchautocfg/db/dbtmp/bootstrap_rac1/patchwork/crs/install/crsconfig_params
+The log of current session can be found at:
+  /u01/app/grid/crsdata/rac1/crsconfig/crs_postpatch_apply_inplace_rac1_2021-07-08_08-08-58AM.log
+2021/07/08 08:09:14 CLSRSC-329: Replacing Clusterware entries in file 'oracle-ohasd.service'
+Redirecting to /bin/systemctl restart rsyslog.service
+ORA-15138: cluster rolling patch incomplete
+ORA-15139: patch level of ASM instances differ in cluster
+CRS-4698: Error code 2 in retrieving the patch levelCRS-1164: There was an error resetting Oracle ASM rolling patch mode.
+CRS-4000: Command Stop failed, or completed with errors.
+2021/07/08 08:13:10 CLSRSC-431: Failed to stop rolling patch mode
+
+After fixing the cause of failure Run opatchauto resume
+
+]
+OPATCHAUTO-68061: The orchestration engine failed.
+OPATCHAUTO-68061: The orchestration engine failed with return code 1
+OPATCHAUTO-68061: Check the log for more details.
+
+OPatchAuto failed.
+
+OPatchauto session completed at Thu Jul  8 08:13:19 2021
+Time taken to complete the session 25 minutes, 17 seconds
+
+ opatchauto failed with error code 42
+
+#############################################################
+resume执行
+##############################################################
+[root@rac1 stage]# cat 17-patch-apply.sh 
+#!/bin/bash
+#opatch-auto
+. /stage/setup.ini
+cat /dev/null > /tmp/opatch-auto.log
+chmod 666 /tmp/opatch-auto.log
+cd $GI_HOME;$GI_HOME/OPatch/opatchauto apply /stage/patch/32545008  >> /tmp/opatch-auto.log 2>&1
+
+[root@rac1 stage]# source /stage/setup.ini
+[root@rac1 stage]# cd $GI_HOME
+[root@rac1 grid]# $GI_HOME/OPatch/opatchauto resume
+
+OPatchauto session is initiated at Thu Jul  8 09:03:22 2021
+Session log file is /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/opatchauto2021-07-08_09-03-22AM.log
+Resuming existing session with id AG7Y
+
+Performing postpatch operations on CRS - starting CRS service on home /u01/app/19.3.0/grid
+Postpatch operation log file location: /u01/app/grid/crsdata/rac1/crsconfig/crs_postpatch_apply_inplace_rac1_2021-07-08_09-03-46AM.log
+CRS service started successfully on home /u01/app/19.3.0/grid
+
+
+Preparing home /u01/app/oracle/product/19.3.0/dbhome_1 after database service restarted
+No step execution required.........
+ 
+
+Trying to apply SQL patch on home /u01/app/oracle/product/19.3.0/dbhome_1
+SQL patch applied successfully on home /u01/app/oracle/product/19.3.0/dbhome_1
+
+OPatchAuto successful.
+
+--------------------------------Summary--------------------------------
+
+Patching is completed successfully. Please find the summary as follows:
+
+Host:rac1
+RAC Home:/u01/app/oracle/product/19.3.0/dbhome_1
+Version:19.0.0.0.0
+Summary:
+
+==Following patches were SKIPPED:
+
+Patch: /stage/patch/32545008/32576499
+Reason: This patch is not applicable to this specified target type - "rac_database"
+
+Patch: /stage/patch/32545008/32585572
+Reason: This patch is not applicable to this specified target type - "rac_database"
+
+Patch: /stage/patch/32545008/32584670
+Reason: This patch is not applicable to this specified target type - "rac_database"
+
+
+==Following patches were SUCCESSFULLY applied:
+
+Patch: /stage/patch/32545008/32545013
+Log: /u01/app/oracle/product/19.3.0/dbhome_1/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_07-55-53AM_1.log
+
+Patch: /stage/patch/32545008/32579761
+Log: /u01/app/oracle/product/19.3.0/dbhome_1/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_07-55-53AM_1.log
+
+
+Host:rac1
+CRS Home:/u01/app/19.3.0/grid
+Version:19.0.0.0.0
+Summary:
+
+==Following patches were SUCCESSFULLY applied:
+
+Patch: /stage/patch/32545008/32545013
+Log: /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_08-02-13AM_1.log
+
+Patch: /stage/patch/32545008/32576499
+Log: /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_08-02-13AM_1.log
+
+Patch: /stage/patch/32545008/32579761
+Log: /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_08-02-13AM_1.log
+
+Patch: /stage/patch/32545008/32584670
+Log: /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_08-02-13AM_1.log
+
+Patch: /stage/patch/32545008/32585572
+Log: /u01/app/19.3.0/grid/cfgtoollogs/opatchauto/core/opatch/opatch2021-07-08_08-02-13AM_1.log
+
+
+
+OPatchauto session completed at Thu Jul  8 09:11:50 2021
+Time taken to complete the session 8 minutes, 29 seconds
+[root@rac1 grid]# 
+
+
+##############################################################
+检查补丁信息
+##############################################################
+
+***节点1*******
+[root@rac1 stage]# su - grid
+Last login: Thu Jul  8 09:16:25 CST 2021
+[grid@rac1 ~]$ $ORACLE_HOME/OPatch/opatch lspatches
+32585572;DBWLM RELEASE UPDATE 19.0.0.0.0 (32585572)
+32584670;TOMCAT RELEASE UPDATE 19.0.0.0.0 (32584670)
+32579761;OCW RELEASE UPDATE 19.11.0.0.0 (32579761)
+32576499;ACFS RELEASE UPDATE 19.11.0.0.0 (32576499)
+32545013;Database Release Update : 19.11.0.0.210420 (32545013)
+
+OPatch succeeded.
+[grid@rac1 ~]$ exit
+logout
+[root@rac1 stage]# su - oracle
+Last login: Thu Jul  8 09:15:41 CST 2021
+[oracle@rac1 ~]$ $ORACLE_HOME/OPatch/opatch lspatches
+32579761;OCW RELEASE UPDATE 19.11.0.0.0 (32579761)
+32545013;Database Release Update : 19.11.0.0.210420 (32545013)
+
+OPatch succeeded.
+[oracle@rac1 ~]$ 
+
+
+
+***节点2*******
+[root@rac2 ContentsXML]# su - grid
+Last login: Thu Jul  8 09:00:22 CST 2021
+[grid@rac2 ~]$ $ORACLE_HOME/OPatch/opatch lspatches
+32585572;DBWLM RELEASE UPDATE 19.0.0.0.0 (32585572)
+32584670;TOMCAT RELEASE UPDATE 19.0.0.0.0 (32584670)
+32579761;OCW RELEASE UPDATE 19.11.0.0.0 (32579761)
+32576499;ACFS RELEASE UPDATE 19.11.0.0.0 (32576499)
+32545013;Database Release Update : 19.11.0.0.210420 (32545013)
+
+OPatch succeeded.
+[grid@rac2 ~]$ exit
+logout
+[root@rac2 ContentsXML]# su - oracle
+Last login: Thu Jul  8 08:55:19 CST 2021 on pts/1
+[oracle@rac2 ~]$ $ORACLE_HOME/OPatch/opatch lspatches
+32579761;OCW RELEASE UPDATE 19.11.0.0.0 (32579761)
+32545013;Database Release Update : 19.11.0.0.210420 (32545013)
+
+OPatch succeeded.
+[oracle@rac2 ~]$ 
+
+
+#####################################
+镜像恢复，打补丁1小时10分钟。
+#######################################
+
+
+
+2022-11-26
+[Nov 26, 2022 3:00:27 AM] [INFO]    The details are:
+
+
+                                    The OPatch being used is version 12.2.0.1.27 while the following patch(es) require higher versions:
+                                    Patch 34444834 requires OPatch version 12.2.0.1.32 or later.
+                                    Patch 34428761 requires OPatch version 12.2.0.1.32 or later.
+                                    Patch 33575402 requires OPatch version 12.2.0.1.28 or later.
+                                    Patch 34580338 requires OPatch version 12.2.0.1.32 or later.
+                                    Patch 34419443 requires OPatch version 12.2.0.1.32 or later.
+                                    Please download the latest OPatch from My Oracle Support.
+
+opatch  版本不够高.
+
+下载:  	OPatch 12.2.0.1.34 for DB 19.0.0.0.0 (Nov 2022) 
