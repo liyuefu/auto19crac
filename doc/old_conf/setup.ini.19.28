@@ -1,0 +1,114 @@
+#----------------------------------------------------------
+# Env Variables
+#----------------------------------------------------------
+# KVM 双节点（10_install_vms.sh 建的 ol96n1/ol96n2, OL9.6）安装 19.28 RU + GI MRP + DPBP + ONEOFF
+# 20_install_rac.sh 会把它复制到节点的 /stage/setup.ini
+
+#hostname
+#----------------------------------------------------------
+export NODE1_HOSTNAME=ol96n1
+export NODE2_HOSTNAME=ol96n2
+export DOMAIN_NAME=localdomain
+
+#dbname,RU
+#----------------------------------------------------------
+export DB_NAME=o19
+export GI_RU=37957391
+export GI_MRP=39168332
+export DB_DPBP=38170982
+# p37847857(OJVM) 不在安装包目录里，留空不装
+export OJVM=
+export GI_ONEOFF=38723830
+export DB_ONEOFF=38373967,38723830,34774667,29213893
+
+#----------------------------------------------------------
+
+#password
+#----------------------------------------------------------
+export SYS_PASSWORD=Welcome1_
+export PDB_PASSWORD=Welcome1_
+export GRID_PASSWORD=!qaz@wsx
+export ORACLE_PASSWORD=!qaz@wsx
+export ROOT_PASSWORD=Oracle_123     # 与 env.conf 的 ROOT_PASSWORD 一致
+#----------------------------------------------------------
+
+#storage
+#----------------------------------------------------------
+export OCR_REDUNDANCY=NORMAL
+export OCR_DISK=/dev/oracleasm/OCR*
+export DATA_DISK=/dev/oracleasm/DATA*
+export ARCH_DISK=/dev/oracleasm/FRA*
+export DISKDISCOVERYSTRING=/dev/oracleasm/*
+#----------------------------------------------------------
+
+
+
+#network
+#----------------------------------------------------------
+#NET_DEVICE1: public interface, NET_DEVICE2: private interface.
+export NET_DEVICE_PUBLIC=pub0
+export NET_DEVICE_PRIVATE=priv0
+
+export PUBLIC_SUBNET=192.168.122.0
+export PRIVATE_SUBNET=192.168.100.0
+#public IP
+export NODE1_PUBLIC_IP=192.168.122.11
+export NODE2_PUBLIC_IP=192.168.122.12
+#private IP
+export NODE1_PRIV_IP=192.168.100.11
+export NODE2_PRIV_IP=192.168.100.12
+#VIP
+export NODE1_VIP_IP=192.168.122.21
+export NODE2_VIP_IP=192.168.122.22
+# SCAN IP
+# 留空：SCAN 由宿主机 dnsmasq 解析到 .31/.32/.33，不写 hosts
+export SCAN_IP1=
+
+#----------------------------------------------------------
+export NODE1_VIPNAME=${NODE1_HOSTNAME}-vip
+export NODE2_VIPNAME=${NODE2_HOSTNAME}-vip
+
+export NODE1_PRIVNAME=${NODE1_HOSTNAME}-priv
+export NODE2_PRIVNAME=${NODE2_HOSTNAME}-priv
+#----------------------------------------------------------
+#----------------------------------------------------------
+export CLUSTER_NAME=rac-cluster
+
+export ORA_LANGUAGES=en,en_GB
+
+export SCAN_NAME=ol96-scan
+export SCAN_PORT=1521
+
+export ORA_INVENTORY=/u01/app/oraInventory
+export GI_BASE=/u01/app/grid
+export DB_BASE=/u01/app/oracle
+
+export GI_HOME=/u01/app/19.0.0/grid
+export DB_HOME=/u01/app/oracle/product/19.0.0/dbhome_1
+
+export PDB_NAME=PDB1          # 未使用：27 建的是非 CDB
+export DB_TYPE=RAC
+export OCR_NAME=OCR
+export DATA_NAME=DATA
+export ARCH_NAME=FRA
+
+#database setting##
+
+export CHARACTERSET=ZHS16GBK
+#total memory, MB
+# 每节点 8G 内存：GI/ASM 约占 2.5G，数据库 SGA+PGA 给 3072M
+export TOTALMEMORY=3072
+# /dev/shm 大小。节点内存小于 4G 时必须调大（如 3g），否则 ASM 启动报 ORA-00845；8G 内存默认 4G 足够，留空不改
+export SHM_SIZE=
+# redo log file size MB
+export REDOLOGFILESIZE=256
+# FRA size, MB（+FRA 磁盘组 30G）
+export FRASIZE=20480
+
+#----------------------------------------------------------
+#----------------------------------------------------------
+export INFO='\033[0;34mINFO: \033[0m'
+export ERROR='\033[1;31mERROR: \033[0m'
+export SUCCESS='\033[1;32mSUCCESS: \033[0m'
+#----------------------------------------------------------
+#----------------------------------------------------------

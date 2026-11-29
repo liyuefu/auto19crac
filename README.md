@@ -1,233 +1,130 @@
-# 概念
-GI_MRP 是每月发布的GI的补丁，RAC打GI_MRP， 单实例（含ASM）打DB_MRP
-DB_MRP是每月发布的DB的补丁。
-# 使用步骤
-虚拟机需要执行如下步骤1,2,3, 生产环境从步骤4开始。
-1. *修改config。ini文件。比如ISO文件，software目录，数据库名
-2. *执行change.sh.  根据config。ini修改setup.ini文件,redhat1.ini/redhat2.ini
-3. *执行01 建立2个虚拟机， 然后执行01a 把共享盘加到虚拟机上。
+# auto19ckvmrac：KVM 双节点 Oracle 19c RAC 一键安装
 
-4. 把所有软件包和补丁(db, grid, gi_RU, gi_mrp, db_mrp(如果没有gi_mrp), dpmp,opatch)，以及这个auto脚本都复制到虚拟机1,/stage目录。虚拟机2只复制这个auto脚本，不需要oracle安装包和补丁。
-5. 修改setup.ini文件。比如密码，内存 Totalmemory, redo size, IP地址等 在先在节点1执行03，然后在节点2执行03, 这样依次执行03,04,05脚本。
-sys密码必须以字母开头不能是数字和特殊字符。
+宿主机（Manjaro + libvirt）上建两台 Oracle Linux 9.6 虚拟机，静默安装 19c RAC
+（19.28 RU + GI MRP + DPBP + one-off），所有脚本、配置、安装介质都在本目录。
+也支持 OL/RHEL 10（19.32 RU，见下文「OL/RHEL 10」）。
 
-export SYS_PASSWORD=Welcome1_
-export PDB_PASSWORD=Welcome1_
-export GRID_PASSWORD=!qaz@wsx
-export ORACLE_PASSWORD=!qaz@wsx
-export ROOT_PASSWORD=!qaz@wsx
+```bash
+./00_install_all.sh           # 一键全流程：建虚拟机 + 装 RAC，约 2.5 小时
+# 或分两段：
+./10_install_vms.sh           # 1. 建两个节点（约 10 分钟，PARALLEL=1 并行）
+./20_install_rac.sh           # 2. 装 GI + DB + 建库（约 2 小时）
+./20_install_rac.sh status    # 查看集群和数据库状态
+```
 
-#共享盘位置，需要3个ocr盘。
-export OCR_REDUNDANCY=NORMAL
-export OCR_DISK=/dev/oracleasm/asm*ocr*
-export DATA_DISK=/dev/oracleasm/asm*data*
-export ARCH_DISK=/dev/oracleasm/asm*arch*
-export DISKDISCOVERYSTRING=/dev/oracleasm/asm*
-#网络部分根据实际调整。
-2个节点的网卡名字必须一样。 私网网卡目前不支持配置多个私网网卡。
+## 文件与编号
 
-#建库参数,比如字符集。 totalmemory是分给oracle使用的内存，比如256G,准备给oracle使用全部的，就写256G,如果只给oracle使用128G,其他给tomcat使用，就写128G
-#如果写过大，建实例失败。如果不确定，可以写小一点，建库后调整。
-export CHARACTERSET=ZHS16GBK
-#total memory, MB
-export TOTALMEMORY=6140
-# redo log file size MB
-export REDOLOGFILESIZE=1024
-# FRA size, MB
-export FRASIZE=20480
+编号即执行顺序：`0x` 一键，`1x` 建虚拟机（宿主机），`2x` 装 RAC，`9x` 清理/删除。
 
+| 文件 | 在哪执行 | 作用 |
+|---|---|---|
+| `00_install_all.sh` | 宿主机 | 一键：10 → 20 |
+| `10_install_vms.sh` | 宿主机 | 一键建虚拟机：11 → 12 → 每个节点 13 → 14（已存在的节点跳过）；`PARALLEL=1` 并行 |
+| `11_host_prep.sh` | 宿主机 | libvirt、私网 `${ENV_NAME}-priv`(MTU 9000)、存储池、dnsmasq 登记节点/VIP 的 DNS、节点/VIP/SCAN 的 DHCP 保留 |
+| `12_shared_disks.sh` | 宿主机 | 创建共享盘（raw 预分配），给已存在的节点补挂 |
+| `13_create_vm.sh <节点>` | 宿主机 | 生成 kickstart，virt-install 静默装一个节点 |
+| `14_check_vms.sh [节点]` | 宿主机 | 检查公网/私网互通（MTU 9000）、SCAN 解析、`/dev/oracleasm`、预装包、THP |
+| `20_install_rac.sh [步骤]` | 宿主机 | 一键装 RAC：prep → 21 … 27，可只跑指定步骤（见下） |
+| `21_os_prep_ALL_NODES.sh` | 两节点 | rpm（从 ISO）、用户组、内核参数、limits、hosts、服务 |
+| `22_sharedisk_check_ALL_NODES.sh` | 两节点 | 检查 `/dev/oracleasm/*` 为 `grid:asmadmin 0660` |
+| `23_mkdir_unzip_NODE2_FIRST.sh` | 节点2 → 节点1 | 建目录；节点1 解压 GI/DB/OPatch/补丁、OL9 stubs |
+| `24_gi_install.sh` | 节点1 | grid/oracle/root 互信、cvuqdisk、gridSetup -applyRU、两节点 root.sh、executeConfigTools |
+| `25_db_install.sh` | 节点1 | DB 软件 runInstaller -applyRU + 两节点 root.sh |
+| `26_crt_diskgroup.sh` | 节点1 | 建 +DATA、+FRA 磁盘组 |
+| `27_createdb.sh` | 节点1 | dbca 建 RAC 库（非 CDB）、datapatch、utlrp、列出补丁 |
+| `91_clear_rac.sh` | 两节点 | 反配置 CRS，删除 GI/DB 软件和 inventory |
+| `92_clear_asm.sh` | 节点1 | 清空共享盘 ASM 盘头 |
+| `99_destroy_vms.sh` | 宿主机 | 删除节点及系统盘；`--all` 删全部节点并清理共享盘、私网、DHCP/DNS 记录、存储池（`--keep-shared` 保留共享盘）；`YES=1` 不提示 |
+| `rac.conf` | — | **唯一配置文件**：最前面是每次安装要改的（ENV_NAME、ISO、补丁号、节点表/IP、SCAN、库名、密码、虚拟机规格），后面是一般不用改的；宿主机脚本直接读，prep 时复制到节点 `/stage/rac.conf`。`RAC_CONF=/path/x.conf` 可指定另一份 |
+| `lib.sh` | — | 1x/99 脚本的公共函数 |
+| `setup_user_equ.ini` | 节点1 | 24 调用的 expect 脚本（sshUserSetup 互信） |
+| `*.zip` `compat-*.rpm` | — | 安装介质和补丁，prep 时复制到节点 `/stage` |
+| `doc/` `tools/` | — | 参考文档；`tools/parameter_setting.sql` 建库后可选的参数调整 |
 
+`20_install_rac.sh` 的步骤：`prep 21 22 23 24 25 26 27`（默认全部），另有
+`24root`（gridSetup 已成功、root.sh 未跑时从 root.sh 继续）、`clean`（91 + 92）、`status`。
 
+```bash
+./20_install_rac.sh 24 25 26 27                   # 从失败的步骤重跑
+CLEAN_YES=1 ./20_install_rac.sh clean 21 22 23 24 25 26 27   # 卸掉 GI/DB 重装
+./99_destroy_vms.sh ol96n2 && ./13_create_vm.sh ol96n2       # 重装一个节点
+YES=1 ./99_destroy_vms.sh --all                              # 全部删除（含共享盘），从 00 重来
+```
 
-6. 在节点1上执行06,07,08,09脚本.06-before-gi-install-check.sh 用于安装grid前检查。 
-# 概述
+## 规划
 
-这个readme测试过对19.17,19.19,19.24,19.27的安装.
-ref: 
-    Applying a 12c GI PSU With opatchauto in GI Cluster or Standalone Environment (Doc ID 1594183.1)
-    Document 1587357.1.pdf
+| 主机名 | 公网 pub0 | 私网 priv0 | VIP |
+|---|---|---|---|
+| rhel102n1 | 192.168.122.11 | 192.168.101.11 | 192.168.122.21 |
+| rhel102n2 | 192.168.122.12 | 192.168.101.12 | 192.168.122.22 |
+| rhel102-scan | 192.168.122.31（单 IP，写入各节点 /etc/hosts，不经宿主机 DNS） | | |
 
-    grid-infrastructure-installation-and-upgrade-guide-linux.pdfRequirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1)
+- 每节点 4 vCPU、8G 内存、100G 系统盘（qcow2 稀疏）：`/` 40G、swap 8G、`/u01` 约 51G。
+- 系统安装为 Server with GUI（`rac.conf` 的 `OS_ENV=graphical-server-environment`，开机进图形界面，virt-manager/spice 可直接看桌面）；改成 `minimal-environment` 即最小安装。
+- 共享盘（virtio-scsi shareable，cache=none）：OCR01-03 各 5G → +OCR（NORMAL），DATA01 50G → +DATA，FRA01 30G → +FRA。
+  虚拟机里 udev 按磁盘 serial 生成 `/dev/oracleasm/<名称>`。
+- 数据库：`o19`（实例 o191/o192），非 CDB（rac.conf 的 PDB_NAME/PDB_PASSWORD 未使用），
+  字符集 ZHS16GBK，SGA+PGA 3G，快速恢复区 +FRA 20G，非归档模式。
+- 宿主机资源全部由 `rac.conf` 的 `ENV_NAME` 派生：目录 `/work/vm/$ENV_NAME/{os,shared,ks,logs}`，存储池 `$ENV_NAME-os` / `$ENV_NAME-shared`，私网 `$ENV_NAME-priv`（网桥 `virbr-$ENV_NAME`）。另建一套环境：复制一份 rac.conf，改 `ENV_NAME`、节点名/IP/MAC、`PRIV_PREFIX`、`SCAN_NAME`，用 `RAC_CONF=$PWD/xxx.conf ./00_install_all.sh`；`11_host_prep.sh` 发现名称、目录、网桥或网段与已有 libvirt 资源冲突会直接报错退出。
+- 日志：宿主机 `/work/vm/$ENV_NAME/logs/`（建虚拟机、串口 console）、`/work/vm/$ENV_NAME/logs/rac/`（每步每节点一个）；
+  节点1 `/tmp/gi_install.log`、`/tmp/gi_root.log`、`/tmp/db_install.log`、`/tmp/db_create.log`。
 
-    Requirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1)
+## 实测（2026-11-27，从空环境开始）
 
-    https://oracle-base.com/articles/19c/oracle-db-19c-installation-on-oracle-linux-8#patch-installation  (先打补丁再建库)
+| 阶段 | 耗时 |
+|---|---|
+| 10 建两个节点（并行） | 10 分钟 |
+| prep + 21 22 23 | 5 分钟 |
+| 24 GI | 45 分钟 |
+| 25 26 27 DB 软件 + 磁盘组 + 建库 | 77 分钟 |
 
-    Document 2551169.1.pdf
-    How to Apply a Grid Infrastructure Patch Before Grid Infrastructure Configuration (before root.sh or rootupgrade.sh or gridsetup.bat) is Executed (Doc ID 1410202.1)
+结果：CRS 两节点 online，o191/o192 OPEN，datapatch SUCCESS，无效对象 0。
 
+## OL/RHEL 10
 
+参考 Oracle 文档 [Installing Oracle Database 19c on Oracle Linux 10 and Red Hat Enterprise Linux 10](https://docs.oracle.com/en/database/oracle/oracle-database/19/rnrdm/installing-oracle-database-19c-oracle-linux-10-and-red-hat-enterprise-linux-10.html)：
+必须是 19.3 基础介质 + 安装时 `-applyRU` 19.32（或更新）RU + 指定 one-off，OPatch ≥ 12.2.0.1.52。
 
-# create: 2021.07.06
+1. `rac.conf`：`ISO` 改为 `OracleLinux-R10-U2-x86_64-dvd.iso` 或 `rhel-10.2-x86_64-dvd.iso`（节点名/IP 可按需改）。
+2. `rac.conf` 的补丁号用 19.32 那组（默认即是；19.28 那组在注释里），并把以下 zip 放到本目录：
+   GI RU `p39467003`，one-off `p39894800 p39153061 p39388682 p39928540 p38622857`，`p6880880`（≥ 12.2.0.1.52），`p35775632`（stubs）。
+3. 照常 `./00_install_all.sh`。
 
-# update:2021.07.09
-为提高打补丁速度，redo设置为300M
-${DB_HOME}/bin/dbca -silent -createDatabase
-。。。
-  -redoLogFileSize 300 \\
+脚本里针对 10 的处理：
 
-# update: 2022.04.20
-sed change selinux, CANNOT use /etc/sysconfig/selinux, must use original file /etc/selinux/config
+| 位置 | 处理 |
+|---|---|
+| `13_create_vm.sh` | 从 ISO 的 `.treeinfo` 取版本，`--os-variant` 用 `rhel10.x`；OL10 没有 `oracle-database-preinstall-19c`，自动改装 `oracle-ai-database-preinstall-26ai`（RHEL 无 Oracle 源，只告警） |
+| `21_os_prep_ALL_NODES.sh` | 接受 10；rpm 列表同 9，去掉 EL10 已移除的 `compat-openssl11`（其余在 OL10.2/RHEL10.2 DVD 上都有）；GI_RU 不是 19.32 时告警 |
+| `23_mkdir_unzip_NODE2_FIRST.sh` | 9 和 10 都解压 p35775632 的 stubs.tar |
+| `24/25/27` | 9 和 10 都设 `CV_ASSUME_DISTID=OL8/RHEL8`；scp 包装加 `-O`（与 9 相同） |
 
-# update: 2022.11.25
- ref:Requirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1) 
- 内核参数  panic_on_oops  1, 在/etc/sysctl.d/98-oraclekernel.conf
-
-# update: 2022.11.27
-19.11和19.17用autopatch打补丁不同. 19.11不需要指定oh,可以gi ,db一起打.  19.17. 不指定oh时, db没有打.所以分开打.分别在06-gi_install.sh, 07-db_install.sh 用applyRU打.
-08建磁盘组改用asmca, 磁盘组信息在配置文件.
-
-ref:Doc ID 1594183.1,可能是因为没有建库。所以没有打补丁
- If no database is registered in OCR for a RAC home, the home will not be patched.
-
-# update: 2023.05.04 
-fix 建/etc/profile.d/oracle-grid.sh, $USER,$SHELL前加转义符\
-# update: 2023.05.12. 
-优化输出,调整安装文档步骤说明. 安装gi,db时,分别已经applyRU了,所以不需要单独打patch. 节省时间.
-把文档放到doc下.
-
-# update: 2023.05.25
- 测试用一样的脚本安装19.19. 安装成功.
-目前这个脚本测试过19.17, 19.19.
-需要在setup.ini指定DB_RU的补丁号即可.
-#update: 2024.02.17
-ORA_SID 从setup.ini 读取DB_NAME, 修复了写死的orcl
-
-
-# update: 2024.02.23 
-从2023.2月开始, MRP分DBMRP和GIMRP.分别用于单实例和RAC.
-RAC使用的RU是GI_RU,所以把setup.ini的DB_RU修改为GI_RU,以避免误解.
-
-# update: 2024.02.25
-How to Apply a Grid Infrastructure Patch Before Grid Infrastructure Configuration (before root.sh or rootupgrade.sh or gridsetup.bat) is Executed (Doc ID 1410202.1)
-如何安装GI MRP,  可以使用
-To apply Release Updates and Non-RU patches in one command:
-
-$GI_HOME/gridSetup.sh -applyRU <downloaded patch location> -applyOneOffs <downloaded Patch location>
-
-gi 安装,加上GI_MRP, 
-db 安装,加上GI_MRP, DB_DPBP
-
-# update: 2024.02.26
- remove datapatch after dbca create db with customize (not general purpose or data wharehouse)
-ref: https://mikedietrichde.com/2017/05/25/dbca-execute-datapatch-oracle-database-12-2/
-
-# update: 2024.02.27
-RHEL8, RHEL9 的NetworkManager如果去掉,网卡不能自动启动. 所以RHEL8/9在03脚本中,不禁用NetworkManager.
-
-# update: 2024.02.27
-OL9 kickstart 不支持virtualbox 6版本. https://forums.virtualbox.org/viewtopic.php?t=109597
-需要升级到virtualbox 7.0.14
-# update: 2024.02.28.
-1) 在openssh 8.x (OL9.2) 配ssh 改变.ref:INS-06006 GI RunInstaller Fails If OpenSSH Is Upgraded to 8.x (Doc ID 2555697.1)
- ref: https://blog.csdn.net/yhw1809/article/details/132968293?spm=1001.2014.3001.5502
- 除了加-T,还需要加-O. scp 修改为:
- # Rename the original scp.
-mv /usr/bin/scp /usr/bin/scp.orig
-# Create a new file </usr/bin/scp>.
-vi /usr/bin/scp
-# Add the below line to the new created file </usr/bin/scp>.
-/usr/bin/scp.orig -T -O $*
-# Change the file permission.
-chmod 555 /usr/bin/scp
-# Begin operation（sush as installation, opatch(auto), CVU and so on）
-# After operation
-mv /usr/bin/scp.orig /usr/bin/scp
-
-# upddate: 2025.05.01 
-改为使用定制数据库，不选择所有oiption.比如jvs等组件。
-
-2)同时,需要修改sshUserSetup.sh 文件, 把BITS=1024修改为BITS=3072
-   cat >/stage/fix_sshUserSetup.sh <<EOF source /stage/setup.ini
-      cd $GI_HOME/deinstall;
-      sed -i.bak 's/BITS=1024/BITS=3072/g' sshUserSetup.sh
-EOF
-sh /stage/fix_sshUserSetup.sh
+## 注意
+- 宿主机需要 ssh 公钥（`~/.ssh/id_ed25519.pub` 或 `id_rsa.pub`），kickstart 注入节点 root，后续全部免密执行。
+- 24 中 sshUserSetup.sh 会覆盖 root 的 authorized_keys，`20_install_rac.sh` 会自动把宿主机公钥补回。
+- 重建虚拟机后节点 host key 会变，手工 ssh 前先 `ssh-keygen -R 192.168.122.11`（.12 同理）。
+- 必须用 BIOS（`FIRMWARE=bios`）：本机 edk2-ovmf 202608 下装好的 OL9 卡在 GRUB 之后。
+- `99_destroy_vms.sh` 只删系统盘，不用 `--remove-all-storage`（光驱里的 ISO 也在存储池里，会被一起删掉）。
+- 安装排错：安装阶段开了 sshd，可 `ssh root@<公网IP>` 看 `/tmp/anaconda.log`；串口输出 `/work/vm/$ENV_NAME/logs/console-<节点>.log`（root 权限）。
+- `rac.conf` 里有明文密码：root `Oracle_123`，grid/oracle `!qaz@wsx`，sys `Welcome1_`。
+- 旧的 `env.conf`、`setup.ini*` 已合并进 rac.conf，原文件放在 `doc/old_conf/`（不再使用）。
+- 安装包 zip 约 10G，打包分享时通常不带，用前放回本目录。
 
 
-3) dbca建库前也要设置 CV_ASSUME_DISTID
-否则报错: WARNING] [INS-06005] Unable to get SSH connectivity details 
-否则cluvfy 检查连接失败
-Verification cannot proceed cluvfy
 
 
-# 2024.02.29 
-OL9/RHEL9
-------------must apply-----------
-p35037840_190000_Linux-x86-64.zip GIRU19.19 
-p35869815_1919000DBRU_Linux-x86-64.zip  GI_MRP_19.19.0.0.231017
-p35261302_1919000DBRU_Generic.zip : DPBP
-p35775632_190000_Linux-x86-64.zip : stubs.tar (for RHEL9/OL9 only, MUST apply)
-p6880880_190000_Linux-x86-64.zip: opatch 12.2.0.1.37
+19.32: 补丁冲突，不安装39894800(GI_MRP)
+Following patches have conflicts. Please contact Oracle Support and get the merged patch of the patches :
+39894800, 40258441
 
-----------------optional-----------
-p35471995_1919000DBRU_Linux-x86-64.zip:  2023.Mar RU issue 1.32.(optional)
-p35986911_1919000DBRU_Linux-x86-64.zip:   2023.Mar RU issue 1.31. (optional)     
-p35859251_1919000DBRU_Linux-x86-64.zip: Merge patch(for RHEL7/OL9 only, optional)
+Conflicts/Supersets for each patch are:
 
-# 2024.02.29
-检查dbca建库时使用了
-  -templateName General_Purpose.dbc \\
-所以,需要执行datapatch. 
+Patch : 39894800
 
-# 2024.09.13
-GI_MRP在06脚本使用变量。
-修改为可以在linux建虚拟机。
-打补丁： GI_RU, GI_RMP, DB_DPBP
+        Bug Conflict with 40258441
+        Conflicting bugs are:
+        27445388, 29994370, 31128119, 33331048, 30915682, 34571842, 35998403 ...
 
+2026-11-29 10:38:13,036 SEVERE [1] oracle.opatchauto.core.binary.OACLogger -
 
-# 2024.10.13
-GI 的oneoff patch 可以在setup设置。 19.23需要比19.19更新的opatch
-不需要DB的MRP，因为RAC使用GI 的MRP。 DB MRP是给单实例数据库的。 参考MRP的FAQ
-使用chnage.sh 从model创建建vm的脚本和setup.ini,使用不同的RHEL版本时，需要修改config.ini的RHEL_VER参数
-redhat 8.6 不要用rhel8.6 安装RAC。ref： INSTANCE CRASHES FREQUENTLY WITH "IPC SEND TIMEOUT" ERROR (Doc ID 3002418.1)
-对于RHEL9, 需要安装 p35775632_190000_Linux-x86-64.zip
-
-# 2024.10.14 
-修改change.sh从ISO文件名判断RHEL的版本，决定使用哪个redhat.ini文件。
-doc: Requirements for Installing Oracle Database/Client 19c (19.22 or higher) on OL9 or RHEL9 64-bit (x86-64) (Doc ID 2982833.1)
-
-# 2025.03.27
-发现一个小bug.limits.conf的配置和/etc/profile.d/oracle-grid.sh的值不匹配。
-后者优先级更高，实际设置nproc, nofiles
-
-# 2025.05.29
-建虚拟机文件目录加上-p
-virtualbox升级到7.1.8后，在用unattend建虚拟机时需要设置用户名和密码
-VBoxManage unattended install "$var_nodename2" --iso "$var_iso" --package-selection-adjustment "minimal" --script-template="redhat2.ini" --time-zone="Australia/Sydney" --user="vboxuser" --user-password="Welcome1"
-
-# 2025.05.31
-当没有GI_MRP时，可能有DB_MRP,这时执行07脚本安装数据库软件时，也不能使用DB_MRP,因为这不是给RAC使用的。 参看：    
-Starting in February 2023, MRPs are delivered separately for Single Instance DB (SIDB) installs and RAC installs. The 19c DB MRPs, which include DB/ASM fixes cumulatively, are to be applied to SIDB installs. Whereas, the 19c GI MRPs (system patches), which include DB and OCW/ACFS/ASM fixes cumulatively, are to be applied to RAC installs that have DB and GI homes.
-
-Introducing Monthly Recommended Patches (MRPs) and FAQ (Doc ID 2898740.1)
-fix: 05脚本也要在其他节点执行，建立/u01等目录
-
-# 2025.08.20
-05步骤在每个节点执行。名字上写明。
-unzip 时详细写zip文件名，比如补丁前加p,而不是*
-# 2025.08.27
-fix: 使用GRID_BASE,GI_HOME, DB_BASE,DB_HOME在03,05脚本中，原来是写死了。
-# 2025.08.28
-fix: scp bug,ref 2555697.1. RHEL8.6 scp bug (OPTION="-T \$*"). add parameter for db(totalmemory, redo size, fra size).
-# 2025.09.04
-fix: rf_filter,改用网卡名，原来写死bond0,bond1. 把NET_DEVICE1改为NET_DEVICE_PUBLIC, NET_DEVICE2改为NET_DEVICE_PRIVATE
-# 2025.09.16
-经过确认此文档， 脚本05增加了 chmod -R 775 /u01
-https://docs.oracle.com/en/database/oracle/oracle-database/19/cwlin/about-creating-oracle-base-oracle-home-directories.html
-#2025.09.22.
-修复了09.16 的chown -R 755 /u01的错误。修复了检查时报错信息确定位置。
-确认了OJVM不安装在GRID_HOME,所以gi-install脚本不加入OJVM. 而db-install要加入。ref: https://mikedietrichde.com/2020/01/24/do-you-need-to-apply-ojvm-patches-to-grid-infrastructure/, Doc ID 1929745.1
-修复了创建oracle，grid用户时， 使用setup.ini的ORACLE_PASSWORD, GIRD_PASSWORD参数。
-# 2025.09.22
-补充了readme.密码要求等
-# 2026.05.31
-增加GI_ONEOFF,DB_ONEOFF
-# 2026.06.10
-fix DB_ONEOFF bug
-# 2026.06.27
-fix unzip ONEOFF, with su grid -c "" so the patch owner is grid.
-06脚本去掉检查gi_installation.sh的结果。
-# 2026.06.28
-fix 05脚本 DB_ONEOFF bug, 加入DB_ONEOFF用oracle解压
-fix 05 chown grid:oinstall /stage /stage/*, chmod -R 775 /stage/patch, oracle可以解压补丁到这个目录
+opatchauto FAILED on some patches.
