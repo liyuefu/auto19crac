@@ -13,10 +13,10 @@ rm -f /etc/systemd/system/oracle-ohasd.service /etc/systemd/system/ohasd.service
 systemctl daemon-reload
 pkill -9 -u grid 2>/dev/null; pkill -9 -u oracle 2>/dev/null
 
-gi_part=$(echo "$GI_BASE" | cut -d'/' -f2)
-db_part=$(echo "$DB_BASE" | cut -d'/' -f2)
-rm -rf "/$gi_part"
-rm -rf "/$db_part"
+# 只删 Oracle 软件目录（GI_BASE 的上级，默认 /u01/app），不删整个 /u01（生产上 /u01 可能是挂载点或另有用途）
+app_dir=$(dirname "$GI_BASE")
+case $app_dir in /|/u01|/opt|/usr|/home) echo "refuse to remove $app_dir"; exit 1 ;; esac
+rm -rf "$app_dir" "$GI_HOME" "$DB_HOME" "$ORA_INVENTORY"
 rm -rf /etc/oratab /etc/oraInst* /etc/oracle
 rm -rf /etc/init.d/ohas*  /etc/init.d/init.ohasd
 rm -rf /stage/patch

@@ -53,6 +53,12 @@ else
 fi
 
 
+# 已装过 Oracle 软件的机器不能直接跑（下面会删除并重建 oracle/grid 用户）
+if [ -e /etc/oraInst.loc ]; then
+  echo -e "${ERROR}/etc/oraInst.loc 已存在：本机已安装过 Oracle 软件。确认可清理后先执行 91_clear_rac.sh，再重跑 21。exit now."
+  exit 1
+fi
+
 # setup host01
 #check hostname setup on rac.conf
 if [ "$(hostname -s)" = "${NODE1_HOSTNAME}" ]; then
@@ -79,25 +85,28 @@ if [ "$OSVER" = 10 ] && [ "${GI_RU:-}" != 39467003 ]; then
 fi
 
 
-ISO_MOUNT_DIR="/mnt"
-# rac.conf 的 ISO 是宿主机路径：20 prep 已把它插进节点光驱，这里挂 /dev/sr0；
-# 若 /stage 下有同名 iso（手工复制的）则 loop 挂载
-if [ "`ls -A $ISO_MOUNT_DIR`" = "" ]; then
-  if [ -n "${ISO:-}" ] && [ -f "/stage/$(basename "$ISO")" ]; then
-    mount -o loop "/stage/$(basename "$ISO")" $ISO_MOUNT_DIR
+ISO_MOUNT_DIR=/media/auto19crac-iso   # 专用挂载点，不占用 /mnt
+mkdir -p $ISO_MOUNT_DIR
+REPO_BAK=/etc/yum.repos.d/bak.auto19crac
+if [ "${YUM_SOURCE:-iso}" = iso ]; then
+  # ISO：节点1 用 rac.conf 的 ISO 路径；节点2 用 prep 复制来的 /stage/<ISO 文件名>；ISO 留空则挂光驱 /dev/sr0
+  mountpoint -q $ISO_MOUNT_DIR && umount $ISO_MOUNT_DIR
+  if [ -n "${ISO:-}" ] && [ -f "$ISO" ]; then
+    mount -o loop,ro "$ISO" $ISO_MOUNT_DIR
+  elif [ -n "${ISO:-}" ] && [ -f "/stage/$(basename "$ISO")" ]; then
+    mount -o loop,ro "/stage/$(basename "$ISO")" $ISO_MOUNT_DIR
+  elif [ -z "${ISO:-}" ]; then
+    mount -o ro /dev/sr0 $ISO_MOUNT_DIR
   else
-    mount /dev/sr0 $ISO_MOUNT_DIR
+    false
   fi
   if [ $? != "0" ]; then
-    echo "please mount ISO on /mnt."
+    echo -e "${ERROR}挂载 ISO 失败（ISO=${ISO:-/dev/sr0}）"
     exit 1
   fi
-fi
-
-if [ ! -d /etc/yum.repos.d/bak ]; then
-  mkdir /etc/yum.repos.d/bak
-fi
-find /etc/yum.repos.d -maxdepth 1 -name '*.repo' -exec mv -t /etc/yum.repos.d/bak {} +
+  # 原有 repo 暂时移走，装完 rpm 后还原
+  mkdir -p $REPO_BAK
+  find /etc/yum.repos.d -maxdepth 1 -name '*.repo' ! -name iso.repo -exec mv -t $REPO_BAK {} +
 
 
 #create iso.repo file
@@ -106,12 +115,12 @@ if [ "$OSVER" != "7" ]; then
 cat > /etc/yum.repos.d/iso.repo <<EOF
 [iso_appstream]
 name=iso_appstream
-baseurl=file:///mnt/AppStream
+baseurl=file://$ISO_MOUNT_DIR/AppStream
 enabled=1
 gpgcheck=0
 [iso_baseos_base]
 name=iso_baseos_base
-baseurl=file:///mnt/BaseOS
+baseurl=file://$ISO_MOUNT_DIR/BaseOS
 enabled=1
 gpgcheck=0
 EOF
@@ -119,11 +128,12 @@ else
 cat > /etc/yum.repos.d/iso.repo <<EOF
 [iso]
 name=iso
-baseurl=file:///mnt
+baseurl=file://$ISO_MOUNT_DIR
 enabled=1
 gpgcheck=0
 EOF
-fi    
+fi
+fi   # YUM_SOURCE=iso
 
 
 #RPM package 
@@ -256,18 +266,29 @@ openssl
 EOF
 fi
 
+restore_repo() {
+  [ "${YUM_SOURCE:-iso}" = iso ] || return 0
+  rm -f /etc/yum.repos.d/iso.repo
+  if [ -d $REPO_BAK ]; then
+    find $REPO_BAK -maxdepth 1 -name '*.repo' -exec mv -t /etc/yum.repos.d {} +
+    rmdir $REPO_BAK
+  fi
+  umount $ISO_MOUNT_DIR 2>/dev/null
+  return 0
+}
 yum install -y `awk '{print $1}' /stage/pkg.lst`
 if [ $? -ne 0 ]; then
     echo "check yum and iso."
+    restore_repo
     exit 1
 fi
 #for RHEL8/9/10 need libcap1 , but not on ISO, so install from local disk.
 if [ "$OSVER" != "7" ]; then
   yum install -y /stage/compat-libcap1*.rpm
 fi
+restore_repo
 
-
-rpm -ivh /stage/compat-libstdc++-33-3.2.3-72.el7.x86_64.rpm
+rpm -q compat-libstdc++-33 >/dev/null 2>&1 || rpm -ivh /stage/compat-libstdc++-33-3.2.3-72.el7.x86_64.rpm
 #CVUQDISK_GRP=oinstall; export CVUQDISK_GRP
 #rpm -iv cvuqdisk-1.0.10-1.rpm
 
@@ -277,7 +298,7 @@ rpm -ivh /stage/compat-libstdc++-33-3.2.3-72.el7.x86_64.rpm
 #cat > /etc/yum.repos.d/redhat.repo <<EOF
 #[iso]
 #name=iso
-#baseurl=file:///mnt
+#baseurl=file://$ISO_MOUNT_DIR
 #enabled=1
 #gpgcheck=0
 #EOF
@@ -362,26 +383,29 @@ grid hard memlock -1
 EOF
 
 # Recommended value for NOZEROCONF
-cat  >> /etc/sysconfig/network <<EOF
-NOZEROCONF=yes
-EOF
+grep -q '^NOZEROCONF=yes' /etc/sysconfig/network 2>/dev/null || echo "NOZEROCONF=yes" >> /etc/sysconfig/network
 
 
 
-#disable transparent_hugepage
-mv /etc/default/grub /etc/default/grub.def
-sed 's/\(.*\)quiet/\1quiet transparent_hugepage=never numa=off/' /etc/default/grub.def > /etc/default/grub
-grub2-mkconfig -o /boot/grub2/grub.cfg
-[ -d /boot/efi/EFI/redhat ] && grub2-mkconfig -o /boot/efi/EFI/redhat/grub.cfg
+#disable transparent_hugepage：grubby 写入所有内核的启动参数（重启后生效），当前立即关闭
 grubby --update-kernel=ALL --args="transparent_hugepage=never numa=off"
+if ! grep -q 'transparent_hugepage=never' /etc/default/grub 2>/dev/null; then   # 以后新装的内核也带上
+  sed -i.auto19crac 's/^\(GRUB_CMDLINE_LINUX="[^"]*\)"/\1 transparent_hugepage=never numa=off"/' /etc/default/grub
+fi
+for f in enabled defrag; do echo never > /sys/kernel/mm/transparent_hugepage/$f 2>/dev/null; done
 ###
 
-cat > /etc/hosts <<EOF
-127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
-::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
-EOF
+# /etc/hosts：只替换本脚本写入的 RAC 段（# BEGIN/END auto19crac），其它行保留
+cp -p /etc/hosts /etc/hosts.auto19crac.$(date +%y%m%d_%H%M%S)
+sed -i '/^# BEGIN auto19crac/,/^# END auto19crac/d' /etc/hosts
+# 去掉与 RAC 主机名重复的旧行，避免解析到别的地址
+for h in ${NODE1_HOSTNAME} ${NODE2_HOSTNAME} ${NODE1_PRIVNAME} ${NODE2_PRIVNAME} ${NODE1_VIPNAME} ${NODE2_VIPNAME} ${SCAN_NAME}; do
+  sed -i -E "/^[^#]*[[:space:]]${h}([[:space:].]|$)/d" /etc/hosts
+done
+grep -q '^127\.0\.0\.1' /etc/hosts || echo "127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4" >> /etc/hosts
 
 cat >> /etc/hosts <<EOF
+# BEGIN auto19crac
 # Public host info
 ${NODE1_PUBLIC_IP}    ${DOMAIN_NAME:+${NODE1_HOSTNAME}.${DOMAIN_NAME} }${NODE1_HOSTNAME}
 ${NODE2_PUBLIC_IP}    ${DOMAIN_NAME:+${NODE2_HOSTNAME}.${DOMAIN_NAME} }${NODE2_HOSTNAME}
@@ -405,6 +429,8 @@ EOF
 else
   echo -e "${INFO}SCAN ${SCAN_NAME} by DNS: $(getent ahostsv4 ${SCAN_NAME} | awk '{print $1}' | sort -u | xargs)"
 fi
+echo "# END auto19crac" >> /etc/hosts
+cat /etc/hosts
 
 
 
@@ -515,9 +541,7 @@ umask 022
 EOF
 
 
-cat >> /etc/pam.d/login <<EOF
-session    required     pam_limits.so
-EOF
+grep -q 'pam_limits.so' /etc/pam.d/login || echo "session    required     pam_limits.so" >> /etc/pam.d/login
 #disable selinux
 sed -i "s#SELINUX=enforcing#SELINUX=disabled#g" /etc/selinux/config
 setenforce 0
@@ -536,15 +560,21 @@ if [ -n "${SHM_SIZE:-}" ]; then
 fi
 
 
-#time
-systemctl stop chronyd
-systemctl disable chronyd
-if [ -f /etc/chrony.conf ]; then
-  mv /etc/chrony.conf /etc/chrony.conf.bak
+#time：TIME_SYNC=chrony 保留 chronyd（GI 的 CTSS 进入观察模式）；ctss 停用 chronyd，由 CTSS 同步
+if [ "${TIME_SYNC:-chrony}" = ctss ]; then
+  systemctl stop chronyd
+  systemctl disable chronyd
+  if [ -f /etc/chrony.conf ]; then
+    mv /etc/chrony.conf /etc/chrony.conf.bak
+  fi
+else
+  systemctl enable --now chronyd
 fi
-#firewall
-systemctl stop firewalld
-systemctl disable firewalld
+#firewall：FIREWALL=keep 时不动（需自行放通 RAC 端口，私网建议设为 trusted）
+if [ "${FIREWALL:-disabled}" = disabled ]; then
+  systemctl stop firewalld
+  systemctl disable firewalld
+fi
 #tuned
 systemctl stop tuned.service
 systemctl disable tuned.service
@@ -564,9 +594,7 @@ fi
 
 
 #for dbca . ref: Doc ID 2331884.1 
-cat  >> /etc/systemd/system.conf <<EOF
-DefaultTasksMax=infinity 
-EOF
+grep -q '^DefaultTasksMax=infinity' /etc/systemd/system.conf || echo "DefaultTasksMax=infinity" >> /etc/systemd/system.conf
 
 # 用户/组 GID 重建后，让 udev 按新的 grid:asmadmin 重新设置共享盘属主
 systemctl restart systemd-udevd   # udevd 缓存了旧的组 ID，必须重启才能识别新的 asmadmin

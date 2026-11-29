@@ -1,6 +1,6 @@
 #!/bin/bash
 cd /stage   # 生成的 create_database.sh 放在 /stage
-trap '' HUP PIPE   # dbca 耗时较长，宿主机 ssh 断开后继续执行
+trap '' HUP PIPE   # dbca 耗时较长，终端/ssh 断开后继续执行
 make_create_database() {
 cat > create_database.sh <<EOF
 

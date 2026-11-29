@@ -1,6 +1,6 @@
 #!/bin/bash
 cd /stage   # 生成的 gi_installation.sh / create_database.sh 放在 /stage
-# 安装耗时数小时：宿主机 ssh/tee 断开后继续执行，不被 SIGHUP/SIGPIPE 杀掉
+# 安装耗时数小时：终端/ssh 断开后继续执行，不被 SIGHUP/SIGPIPE 杀掉
 trap '' HUP PIPE
 # GI_SKIP_SETUP=1：软件已装好（gridSetup 成功）时跳过互信/cvuqdisk/gridSetup，直接从 root.sh 继续
 make_gi_installation() {
