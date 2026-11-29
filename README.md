@@ -1,233 +1,103 @@
-# 概念
-GI_MRP 是每月发布的GI的补丁，RAC打GI_MRP， 单实例（含ASM）打DB_MRP
-DB_MRP是每月发布的DB的补丁。
-# 使用步骤
-虚拟机需要执行如下步骤1,2,3, 生产环境从步骤4开始。
-1. *修改config。ini文件。比如ISO文件，software目录，数据库名
-2. *执行change.sh.  根据config。ini修改setup.ini文件,redhat1.ini/redhat2.ini
-3. *执行01 建立2个虚拟机， 然后执行01a 把共享盘加到虚拟机上。
+# auto19crac（生产环境版）：双节点 Oracle 19c RAC 静默安装
 
-4. 把所有软件包和补丁(db, grid, gi_RU, gi_mrp, db_mrp(如果没有gi_mrp), dpmp,opatch)，以及这个auto脚本都复制到虚拟机1,/stage目录。虚拟机2只复制这个auto脚本，不需要oracle安装包和补丁。
-5. 修改setup.ini文件。比如密码，内存 Totalmemory, redo size, IP地址等 在先在节点1执行03，然后在节点2执行03, 这样依次执行03,04,05脚本。
-sys密码必须以字母开头不能是数字和特殊字符。
+在两台**已装好操作系统**的服务器（物理机或已有虚拟机）上静默安装 19c RAC：
+GI + DB 软件（安装时 `-applyRU` + one-off）、+OCR/+DATA/+FRA 磁盘组、RAC 数据库（非 CDB）。
+不建虚拟机，也不需要额外的管理机：所有脚本在**节点1**以 root 执行，节点2 由节点1 经 root ssh 操作。
 
-export SYS_PASSWORD=Welcome1_
-export PDB_PASSWORD=Welcome1_
-export GRID_PASSWORD=!qaz@wsx
-export ORACLE_PASSWORD=!qaz@wsx
-export ROOT_PASSWORD=!qaz@wsx
+> KVM 虚拟机一键版（宿主机建虚拟机 + 装 RAC）在 `auto19ckvmrac` 分支。
 
-#共享盘位置，需要3个ocr盘。
-export OCR_REDUNDANCY=NORMAL
-export OCR_DISK=/dev/oracleasm/asm*ocr*
-export DATA_DISK=/dev/oracleasm/asm*data*
-export ARCH_DISK=/dev/oracleasm/asm*arch*
-export DISKDISCOVERYSTRING=/dev/oracleasm/asm*
-#网络部分根据实际调整。
-2个节点的网卡名字必须一样。 私网网卡目前不支持配置多个私网网卡。
+```bash
+# 节点1，root，在 tmux/screen 里执行（全程约 2 小时，终端断开会中断安装）
+cd /stage
+vi rac.conf                     # 按实际环境修改
+./00_install_rac.sh check       # 先只做检查，全部 OK 再继续
+./00_install_rac.sh             # 全部步骤：check prep 21 22 23 24 25 26 27
+./00_install_rac.sh status      # 查看集群和数据库状态
+```
 
-#建库参数,比如字符集。 totalmemory是分给oracle使用的内存，比如256G,准备给oracle使用全部的，就写256G,如果只给oracle使用128G,其他给tomcat使用，就写128G
-#如果写过大，建实例失败。如果不确定，可以写小一点，建库后调整。
-export CHARACTERSET=ZHS16GBK
-#total memory, MB
-export TOTALMEMORY=6140
-# redo log file size MB
-export REDOLOGFILESIZE=1024
-# FRA size, MB
-export FRASIZE=20480
+## 安装前准备（脚本不做，需要先完成）
 
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | RHEL/OL 7、8、9、10，两节点版本一致；OL/RHEL 10 必须用 19.32 及以上 RU（见下文） |
+| 主机名 | `hostname -s` 与 `rac.conf` 的 `NODES` 一致 |
+| 网络 | 公网、私网 IP 已配置在 `PUB_IF`/`PRIV_IF` 上，两节点网卡名相同；VIP、SCAN IP 已分配且未被使用 |
+| SCAN | 生产推荐 DNS 解析 3 个 IP（`SCAN_IP` 留空）；测试可用单 IP 写 /etc/hosts（`SCAN_IP` 填一个 IP） |
+| 共享盘 | 两节点都能看到同一组 LUN（整盘、无分区）；多路径环境用 `/dev/mapper/<别名>` |
+| 资源 | 内存 ≥ 8G，swap ≥ 4G，`/u01` 可用 ≥ 50G，节点1 `/stage` 可放下安装包并解压补丁 |
+| root ssh | sshd 允许 root 登录（`PermitRootLogin yes`）；节点1 root 免密到节点2：`ssh-copy-id root@<节点2公网IP>` |
+| 时间 | `TIME_SYNC=chrony`（默认）需 chronyd 已配置 NTP 服务器 |
+| 软件源 | `YUM_SOURCE=iso`：DVD ISO 放到节点1（默认 `/stage/<ISO>`，prep 复制到节点2），或光驱插入介质；`YUM_SOURCE=system`：系统已有可用 yum 源 |
+| 介质 | 本目录整体放到节点1 `/stage`，再放入 GI/DB 基础包、OPatch、RU、one-off 等 zip（见「补丁」） |
 
+## 文件与编号
 
+| 文件 | 在哪执行 | 作用 |
+|---|---|---|
+| `00_install_rac.sh [步骤]` | 节点1 | 一键：check → prep → 21 … 27，可只跑指定步骤 |
+| `10_precheck_ALL_NODES.sh` | 两节点 | 只读检查：主机名、OS、内存/swap/空间、网卡与 IP、子网、互通、私网 MTU、VIP/SCAN 未占用、时间同步、共享盘是否可见/已有签名 |
+| `21_os_prep_ALL_NODES.sh` | 两节点 | rpm、用户组（固定 UID/GID 重建 oracle/grid）、内核参数、limits、/etc/hosts、THP、服务 |
+| `22_sharedisk_ALL_NODES.sh` | 节点1 → 节点2 | 节点1 按盘的唯一标识生成 udev 规则，复制到节点2，两节点生成并检查 `/dev/oracleasm/<名称>` |
+| `23_mkdir_unzip_NODE2_FIRST.sh` | 节点2 → 节点1 | 建目录；节点1 解压 GI/DB/OPatch/补丁、EL9/10 stubs |
+| `24_gi_install.sh` | 节点1 | grid/oracle/root 互信、cvuqdisk、gridSetup -applyRU、两节点 root.sh、executeConfigTools |
+| `25_db_install.sh` | 节点1 | DB 软件 runInstaller -applyRU + 两节点 root.sh |
+| `26_crt_diskgroup.sh` | 节点1 | 建 +DATA、+FRA 磁盘组 |
+| `27_createdb.sh` | 节点1 | dbca 建 RAC 库（非 CDB）、datapatch、utlrp、列出补丁 |
+| `91_clear_rac.sh` | 两节点 | 反配置 CRS，删除 GI/DB 软件（`/u01/app`）和 inventory |
+| `92_clear_asm.sh` | 节点1 | 清空 `/dev/oracleasm/*` 前 100M（ASM 盘头） |
+| `rac.conf` | — | **唯一配置文件**，prep 时复制到节点2 `/stage/rac.conf` |
+| `setup_user_equ.ini` | 节点1 | 24 调用的 expect 脚本（sshUserSetup 互信） |
 
-6. 在节点1上执行06,07,08,09脚本.06-before-gi-install-check.sh 用于安装grid前检查。 
-# 概述
+`00_install_rac.sh` 的步骤：`check prep 21 22 23 24 25 26 27`（默认全部），另有
+`24root`（gridSetup 已成功、root.sh 未跑时从 root.sh 继续）、`clean`（91 + 92）、`status`。
 
-这个readme测试过对19.17,19.19,19.24,19.27的安装.
-ref: 
-    Applying a 12c GI PSU With opatchauto in GI Cluster or Standalone Environment (Doc ID 1594183.1)
-    Document 1587357.1.pdf
+```bash
+./00_install_rac.sh 24 25 26 27                    # 从失败的步骤重跑
+ASM_FORCE=1 ./00_install_rac.sh 22                 # 共享盘上有旧签名，确认可覆盖
+./00_install_rac.sh clean 21 22 23 24 25 26 27     # 卸掉 GI/DB、清空 ASM 盘头后重装（会要求输入 yes）
+```
 
-    grid-infrastructure-installation-and-upgrade-guide-linux.pdfRequirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1)
+日志：节点1 `/stage/logs/<脚本>.<节点>.log`；安装细节在节点1 `/tmp/gi_install.log`、`/tmp/gi_root.log`、
+`/tmp/node2_gi_root.log`、`/tmp/db_install.log`、`/tmp/db_create.log`。
 
-    Requirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1)
+## rac.conf 要改的部分
 
-    https://oracle-base.com/articles/19c/oracle-db-19c-installation-on-oracle-linux-8#patch-installation  (先打补丁再建库)
+- `NODES`：主机名、公网 IP、私网 IP、VIP；`PUB_IF`/`PRIV_IF`；`PUBLIC_SUBNET`/`PRIVATE_SUBNET`（按实际掩码的网络地址）。
+- `SCAN_NAME`、`SCAN_IP`（留空走 DNS）、`CLUSTER_NAME`、`DOMAIN`。
+- `ASM_DISKS`：`名称 设备`。名称前缀决定磁盘组：`OCR*` → +OCR（`OCR_REDUNDANCY=NORMAL` 需 3 块），`DATA*` → +DATA，`FRA*` → +FRA。
+- `YUM_SOURCE`/`ISO`、`TIME_SYNC`、`FIREWALL`。
+- 补丁号（`GI_RU` 等）、`DB_NAME`、`CHARACTERSET`、`TOTALMEMORY`、`FRASIZE`、密码。
 
-    Document 2551169.1.pdf
-    How to Apply a Grid Infrastructure Patch Before Grid Infrastructure Configuration (before root.sh or rootupgrade.sh or gridsetup.bat) is Executed (Doc ID 1410202.1)
+## 对系统做的修改（生产环境请先评估）
 
+| 位置 | 修改 |
+|---|---|
+| 用户组 | 删除并按固定 UID/GID 重建 oracle(54321)、grid(54331) 及 oinstall/dba/asm* 等组（含家目录）；已存在 `/etc/oraInst.loc` 时 21 拒绝执行 |
+| 软件源 | `YUM_SOURCE=iso` 时挂载 ISO 到 `/media/auto19crac-iso`，原 repo 暂时移到 `bak.auto19crac/`，装完 rpm 还原并卸载 |
+| `/etc/hosts` | 备份为 `/etc/hosts.auto19crac.<时间>`；删除与 RAC 主机名重复的行，写入 `# BEGIN/END auto19crac` 段，其它行保留 |
+| 内核 | `/etc/sysctl.d/97-oracledatabase-sysctl.conf`；grubby 加 `transparent_hugepage=never numa=off`（重启后生效，当前立即关闭 THP） |
+| limits | `/etc/security/limits.d/99-grid-oracle-limits.conf`、`/etc/profile.d/oracle-grid.sh`、`/etc/pam.d/login` |
+| 服务 | 停用 avahi、tuned；`FIREWALL=disabled` 时停用 firewalld；`TIME_SYNC=ctss` 时停用 chronyd；SELinux 改为 disabled（需重启） |
+| udev | `/etc/udev/rules.d/99-oracle-asmdevices.rules`（已有不同内容时先备份） |
+| scp | EL8+ 把 `/usr/bin/scp` 换成加 `-T`/`-O` 的包装脚本（原文件 `/usr/bin/scp.orig`，Doc ID 2555697.1），GI 安装要用 |
+| ssh | 24 的 sshUserSetup.sh 为 grid/oracle/root 配置两节点互信 |
 
+## 补丁
 
-# create: 2021.07.06
+19.32（默认，OL/RHEL 8、9、10）参考 [Installing Oracle Database 19c on Oracle Linux 10 and Red Hat Enterprise Linux 10](https://docs.oracle.com/en/database/oracle/oracle-database/19/rnrdm/installing-oracle-database-19c-oracle-linux-10-and-red-hat-enterprise-linux-10.html)：
+19.3 基础介质 + 安装时 `-applyRU` 19.32 RU + 指定 one-off，OPatch ≥ 12.2.0.1.52。放到 `/stage`：
 
-# update:2021.07.09
-为提高打补丁速度，redo设置为300M
-${DB_HOME}/bin/dbca -silent -createDatabase
-。。。
-  -redoLogFileSize 300 \\
+- `LINUX.X64_193000_grid_home.zip`、`LINUX.X64_193000_db_home.zip`
+- `p6880880`（OPatch）、GI RU `p39467003`、DPBP `p39657094`
+- one-off `p39894800 p39153061 p39388682 p39928540 p38622857`
+- `p35775632`（EL9/10 stubs，仓库已带）
 
-# update: 2022.04.20
-sed change selinux, CANNOT use /etc/sysconfig/selinux, must use original file /etc/selinux/config
+19.28 那组补丁号在 `rac.conf` 注释里。19.32 下 GI MRP `40196144` 与 one-off `39894800` 冲突（opatchauto 报 Bug Conflict），默认不装 MRP。
 
-# update: 2022.11.25
- ref:Requirements for Installing Oracle Database 19c on OL7 or RHEL7 64-bit (x86-64) (Doc ID 2551169.1) 
- 内核参数  panic_on_oops  1, 在/etc/sysctl.d/98-oraclekernel.conf
+## 注意
 
-# update: 2022.11.27
-19.11和19.17用autopatch打补丁不同. 19.11不需要指定oh,可以gi ,db一起打.  19.17. 不指定oh时, db没有打.所以分开打.分别在06-gi_install.sh, 07-db_install.sh 用applyRU打.
-08建磁盘组改用asmca, 磁盘组信息在配置文件.
-
-ref:Doc ID 1594183.1,可能是因为没有建库。所以没有打补丁
- If no database is registered in OCR for a RAC home, the home will not be patched.
-
-# update: 2023.05.04 
-fix 建/etc/profile.d/oracle-grid.sh, $USER,$SHELL前加转义符\
-# update: 2023.05.12. 
-优化输出,调整安装文档步骤说明. 安装gi,db时,分别已经applyRU了,所以不需要单独打patch. 节省时间.
-把文档放到doc下.
-
-# update: 2023.05.25
- 测试用一样的脚本安装19.19. 安装成功.
-目前这个脚本测试过19.17, 19.19.
-需要在setup.ini指定DB_RU的补丁号即可.
-#update: 2024.02.17
-ORA_SID 从setup.ini 读取DB_NAME, 修复了写死的orcl
-
-
-# update: 2024.02.23 
-从2023.2月开始, MRP分DBMRP和GIMRP.分别用于单实例和RAC.
-RAC使用的RU是GI_RU,所以把setup.ini的DB_RU修改为GI_RU,以避免误解.
-
-# update: 2024.02.25
-How to Apply a Grid Infrastructure Patch Before Grid Infrastructure Configuration (before root.sh or rootupgrade.sh or gridsetup.bat) is Executed (Doc ID 1410202.1)
-如何安装GI MRP,  可以使用
-To apply Release Updates and Non-RU patches in one command:
-
-$GI_HOME/gridSetup.sh -applyRU <downloaded patch location> -applyOneOffs <downloaded Patch location>
-
-gi 安装,加上GI_MRP, 
-db 安装,加上GI_MRP, DB_DPBP
-
-# update: 2024.02.26
- remove datapatch after dbca create db with customize (not general purpose or data wharehouse)
-ref: https://mikedietrichde.com/2017/05/25/dbca-execute-datapatch-oracle-database-12-2/
-
-# update: 2024.02.27
-RHEL8, RHEL9 的NetworkManager如果去掉,网卡不能自动启动. 所以RHEL8/9在03脚本中,不禁用NetworkManager.
-
-# update: 2024.02.27
-OL9 kickstart 不支持virtualbox 6版本. https://forums.virtualbox.org/viewtopic.php?t=109597
-需要升级到virtualbox 7.0.14
-# update: 2024.02.28.
-1) 在openssh 8.x (OL9.2) 配ssh 改变.ref:INS-06006 GI RunInstaller Fails If OpenSSH Is Upgraded to 8.x (Doc ID 2555697.1)
- ref: https://blog.csdn.net/yhw1809/article/details/132968293?spm=1001.2014.3001.5502
- 除了加-T,还需要加-O. scp 修改为:
- # Rename the original scp.
-mv /usr/bin/scp /usr/bin/scp.orig
-# Create a new file </usr/bin/scp>.
-vi /usr/bin/scp
-# Add the below line to the new created file </usr/bin/scp>.
-/usr/bin/scp.orig -T -O $*
-# Change the file permission.
-chmod 555 /usr/bin/scp
-# Begin operation（sush as installation, opatch(auto), CVU and so on）
-# After operation
-mv /usr/bin/scp.orig /usr/bin/scp
-
-# upddate: 2025.05.01 
-改为使用定制数据库，不选择所有oiption.比如jvs等组件。
-
-2)同时,需要修改sshUserSetup.sh 文件, 把BITS=1024修改为BITS=3072
-   cat >/stage/fix_sshUserSetup.sh <<EOF source /stage/setup.ini
-      cd $GI_HOME/deinstall;
-      sed -i.bak 's/BITS=1024/BITS=3072/g' sshUserSetup.sh
-EOF
-sh /stage/fix_sshUserSetup.sh
-
-
-3) dbca建库前也要设置 CV_ASSUME_DISTID
-否则报错: WARNING] [INS-06005] Unable to get SSH connectivity details 
-否则cluvfy 检查连接失败
-Verification cannot proceed cluvfy
-
-
-# 2024.02.29 
-OL9/RHEL9
-------------must apply-----------
-p35037840_190000_Linux-x86-64.zip GIRU19.19 
-p35869815_1919000DBRU_Linux-x86-64.zip  GI_MRP_19.19.0.0.231017
-p35261302_1919000DBRU_Generic.zip : DPBP
-p35775632_190000_Linux-x86-64.zip : stubs.tar (for RHEL9/OL9 only, MUST apply)
-p6880880_190000_Linux-x86-64.zip: opatch 12.2.0.1.37
-
-----------------optional-----------
-p35471995_1919000DBRU_Linux-x86-64.zip:  2023.Mar RU issue 1.32.(optional)
-p35986911_1919000DBRU_Linux-x86-64.zip:   2023.Mar RU issue 1.31. (optional)     
-p35859251_1919000DBRU_Linux-x86-64.zip: Merge patch(for RHEL7/OL9 only, optional)
-
-# 2024.02.29
-检查dbca建库时使用了
-  -templateName General_Purpose.dbc \\
-所以,需要执行datapatch. 
-
-# 2024.09.13
-GI_MRP在06脚本使用变量。
-修改为可以在linux建虚拟机。
-打补丁： GI_RU, GI_RMP, DB_DPBP
-
-
-# 2024.10.13
-GI 的oneoff patch 可以在setup设置。 19.23需要比19.19更新的opatch
-不需要DB的MRP，因为RAC使用GI 的MRP。 DB MRP是给单实例数据库的。 参考MRP的FAQ
-使用chnage.sh 从model创建建vm的脚本和setup.ini,使用不同的RHEL版本时，需要修改config.ini的RHEL_VER参数
-redhat 8.6 不要用rhel8.6 安装RAC。ref： INSTANCE CRASHES FREQUENTLY WITH "IPC SEND TIMEOUT" ERROR (Doc ID 3002418.1)
-对于RHEL9, 需要安装 p35775632_190000_Linux-x86-64.zip
-
-# 2024.10.14 
-修改change.sh从ISO文件名判断RHEL的版本，决定使用哪个redhat.ini文件。
-doc: Requirements for Installing Oracle Database/Client 19c (19.22 or higher) on OL9 or RHEL9 64-bit (x86-64) (Doc ID 2982833.1)
-
-# 2025.03.27
-发现一个小bug.limits.conf的配置和/etc/profile.d/oracle-grid.sh的值不匹配。
-后者优先级更高，实际设置nproc, nofiles
-
-# 2025.05.29
-建虚拟机文件目录加上-p
-virtualbox升级到7.1.8后，在用unattend建虚拟机时需要设置用户名和密码
-VBoxManage unattended install "$var_nodename2" --iso "$var_iso" --package-selection-adjustment "minimal" --script-template="redhat2.ini" --time-zone="Australia/Sydney" --user="vboxuser" --user-password="Welcome1"
-
-# 2025.05.31
-当没有GI_MRP时，可能有DB_MRP,这时执行07脚本安装数据库软件时，也不能使用DB_MRP,因为这不是给RAC使用的。 参看：    
-Starting in February 2023, MRPs are delivered separately for Single Instance DB (SIDB) installs and RAC installs. The 19c DB MRPs, which include DB/ASM fixes cumulatively, are to be applied to SIDB installs. Whereas, the 19c GI MRPs (system patches), which include DB and OCW/ACFS/ASM fixes cumulatively, are to be applied to RAC installs that have DB and GI homes.
-
-Introducing Monthly Recommended Patches (MRPs) and FAQ (Doc ID 2898740.1)
-fix: 05脚本也要在其他节点执行，建立/u01等目录
-
-# 2025.08.20
-05步骤在每个节点执行。名字上写明。
-unzip 时详细写zip文件名，比如补丁前加p,而不是*
-# 2025.08.27
-fix: 使用GRID_BASE,GI_HOME, DB_BASE,DB_HOME在03,05脚本中，原来是写死了。
-# 2025.08.28
-fix: scp bug,ref 2555697.1. RHEL8.6 scp bug (OPTION="-T \$*"). add parameter for db(totalmemory, redo size, fra size).
-# 2025.09.04
-fix: rf_filter,改用网卡名，原来写死bond0,bond1. 把NET_DEVICE1改为NET_DEVICE_PUBLIC, NET_DEVICE2改为NET_DEVICE_PRIVATE
-# 2025.09.16
-经过确认此文档， 脚本05增加了 chmod -R 775 /u01
-https://docs.oracle.com/en/database/oracle/oracle-database/19/cwlin/about-creating-oracle-base-oracle-home-directories.html
-#2025.09.22.
-修复了09.16 的chown -R 755 /u01的错误。修复了检查时报错信息确定位置。
-确认了OJVM不安装在GRID_HOME,所以gi-install脚本不加入OJVM. 而db-install要加入。ref: https://mikedietrichde.com/2020/01/24/do-you-need-to-apply-ojvm-patches-to-grid-infrastructure/, Doc ID 1929745.1
-修复了创建oracle，grid用户时， 使用setup.ini的ORACLE_PASSWORD, GIRD_PASSWORD参数。
-# 2025.09.22
-补充了readme.密码要求等
-# 2026.05.31
-增加GI_ONEOFF,DB_ONEOFF
-# 2026.06.10
-fix DB_ONEOFF bug
-# 2026.06.27
-fix unzip ONEOFF, with su grid -c "" so the patch owner is grid.
-06脚本去掉检查gi_installation.sh的结果。
-# 2026.06.28
-fix 05脚本 DB_ONEOFF bug, 加入DB_ONEOFF用oracle解压
-fix 05 chown grid:oinstall /stage /stage/*, chmod -R 775 /stage/patch, oracle可以解压补丁到这个目录
+- 在 tmux/screen 里执行：`00_install_rac.sh` 在本机前台运行各步骤，终端断开会中断安装。
+- 22 发现盘上已有文件系统/ASM/分区签名会退出，`92_clear_asm.sh` 和 `clean` 会清空共享盘盘头：确认盘上没有在用数据。
+- 共享盘按唯一标识匹配：dm 设备用 `DM_UUID`，普通盘用 `ID_SERIAL`（VMware 需开启 `disk.EnableUUID`）。多路径的单条路径（`/dev/sdX`）会被拒绝，请用 `/dev/mapper/<别名>`。
+- `rac.conf` 里是明文密码，装完后修改或删除 `/stage/rac.conf`（两节点）。
+- SELinux、THP 的启动参数需要重启生效；装完找维护窗口重启一次两节点。

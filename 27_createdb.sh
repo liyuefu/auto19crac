@@ -1,10 +1,12 @@
 #!/bin/bash
+cd /stage   # 生成的 create_database.sh 放在 /stage
+trap '' HUP PIPE   # dbca 耗时较长，终端/ssh 断开后继续执行
 make_create_database() {
 cat > create_database.sh <<EOF
 
-source /stage/setup.ini
-OSVER=`cat /etc/redhat-release  | awk '{ print $(NF-1) }' | awk -F. '{ print $1 }'`
-if [  \$OSVER == 9 ] ; then
+source /stage/rac.conf
+OSVER=`sed -n 's/^VERSION_ID="\{0,1\}\([0-9]*\).*/\1/p' /etc/os-release`
+if [  \$OSVER == 9 ] || [  \$OSVER == 10 ] ; then
    cat /etc/os-release  |grep ^NAME |grep "Oracle Linux"
    if [ \$? -eq 0 ];then
       export CV_ASSUME_DISTID=OL8 
@@ -22,7 +24,8 @@ fi
 
 ${DB_HOME}/bin/dbca -silent -createDatabase \\
   -templateName New_Database.dbt \\
-  -initParams db_recovery_file_dest_size=${FRASIZE} \\
+  -recoveryAreaDestination +${ARCH_NAME} \\
+  -recoveryAreaSize ${FRASIZE} \\
   -responseFile NO_VALUE \\
   -gdbname ${DB_NAME} \\
   -characterSet ${CHARACTERSET} \\
@@ -39,7 +42,7 @@ ${DB_HOME}/bin/dbca -silent -createDatabase \\
   -databaseConfigType RAC \\
   -nodelist ${NODE1_HOSTNAME},${NODE2_HOSTNAME} \\
   -storageType ASM \\
-  -diskGroupName +DATA \\
+  -diskGroupName +${DATA_NAME} \\
   -asmsnmpPassword ${SYS_PASSWORD}
 EOF
 }
@@ -49,9 +52,9 @@ EOF
 # MAIN
 # ---------------------------------------------------------------------
 # Actions on node1 only
-source /stage/setup.ini
+source /stage/rac.conf
 
-if [ "$(hostname)" = "${NODE1_HOSTNAME}" ] 
+if [ "$(hostname -s)" = "${NODE1_HOSTNAME}" ] 
 then
   # Make create_database.sh
   echo "-----------------------------------------------------------------"

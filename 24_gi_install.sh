@@ -1,10 +1,34 @@
 #!/bin/bash
+cd /stage   # 生成的 gi_installation.sh / create_database.sh 放在 /stage
+# 安装耗时数小时：终端/ssh 断开后继续执行，不被 SIGHUP/SIGPIPE 杀掉
+trap '' HUP PIPE
+# GI_SKIP_SETUP=1：软件已装好（gridSetup 成功）时跳过互信/cvuqdisk/gridSetup，直接从 root.sh 继续
 make_gi_installation() {
-cat > gi_installation.sh <<EOF
-source /stage/setup.ini
+source /stage/rac.conf
 
-OSVER=`cat /etc/redhat-release  | awk '{ print $(NF-1) }' | awk -F. '{ print $1 }'`
-if [  \$OSVER == 9 ] ; then
+GI_ONEOFFPATCH=""
+for dir in $(echo "${GI_ONEOFF:-}" | tr ',' ' '); do
+    if [ -n "$dir" ]; then
+        GI_ONEOFFPATCH="${GI_ONEOFFPATCH}/stage/patch/${dir}/${dir},"
+    fi
+done
+
+ONEOFFPATCH=""
+if [ -n "${GI_MRP:-}" ]; then
+    ONEOFFPATCH="${ONEOFFPATCH}/stage/patch/${GI_MRP}/${GI_MRP},"
+fi
+ONEOFFPATCH="${ONEOFFPATCH}${GI_ONEOFFPATCH}"
+ONEOFFPATCH="${ONEOFFPATCH%,}"
+
+if [ -n "$ONEOFFPATCH" ]; then
+    ONEOFFPATCH="-applyOneOffs ${ONEOFFPATCH}"
+fi
+
+cat > gi_installation.sh <<EOF
+source /stage/rac.conf
+
+OSVER=`sed -n 's/^VERSION_ID="\{0,1\}\([0-9]*\).*/\1/p' /etc/os-release`
+if [  \$OSVER == 9 ] || [  \$OSVER == 10 ] ; then
    cat /etc/os-release  |grep ^NAME |grep "Oracle Linux"
    if [ \$? -eq 0 ];then
       export CV_ASSUME_DISTID=OL8 
@@ -19,9 +43,9 @@ elif [  \$OSVER == 8 ] ; then
       export CV_ASSUME_DISTID=RHEL7 
    fi
 fi
-ONEOFFS="/stage/patch/${GI_MRP}/${GI_MRP},$(echo $GI_ONEOFF | tr ',' '\n' | sed 's|.*|/stage/patch/&/&|' | paste -sd,)"
 
-${GI_HOME}/gridSetup.sh  -applyRU /stage/patch/${GI_RU}/${GI_RU} -applyOneOffs ${ONEOFFS} -ignorePrereq -waitforcompletion -silent \\
+
+${GI_HOME}/gridSetup.sh  -applyRU /stage/patch/${GI_RU}/${GI_RU} ${ONEOFFPATCH} -ignorePrereq -waitforcompletion -silent \\
     -responseFile ${GI_HOME}/install/response/gridsetup.rsp \\
     INVENTORY_LOCATION=${ORA_INVENTORY} \\
     SELECTED_LANGUAGES=${ORA_LANGUAGES} \\
@@ -69,7 +93,7 @@ EOF
 
 make_gi_config() {
 cat > gi_config.sh <<EOF
-source  /stage/setup.ini
+source  /stage/rac.conf
 ${GI_HOME}/gridSetup.sh -silent -executeConfigTools \\
     -responseFile ${GI_HOME}/install/response/gridsetup.rsp \\
     INVENTORY_LOCATION=${ORA_INVENTORY} \\
@@ -108,14 +132,14 @@ EOF
 
 change_ssh()
 {
-  OSVER=`cat /etc/redhat-release  | awk '{ print $(NF-1) }' | awk -F. '{ print $1 }'`
-  if [ $OSVER != 7 ] ; then
+  OSVER=`sed -n 's/^VERSION_ID="\{0,1\}\([0-9]*\).*/\1/p' /etc/os-release`
+  if [ "$OSVER" != 7 ] ; then
     #ref: 2555697.1, https://blog.csdn.net/yhw1809/article/details/132968293
     #RHEL8.6 also has this problem. OL8.8 OK.
     if [ ! -f /usr/bin/scp.orig ];then
-      if [ $OSVER = 8 ]; then
+      if [ "$OSVER" = 8 ]; then
          OPTION="-T \$*"
-      elif [ $OSVER = 9 ]; then
+      else   # RHEL/OL 9、10（OpenSSH 8.7+ 默认 SFTP 协议，需要 -O）
          OPTION="-T -O \$*"
       fi
       cat >/tmp/scp <<AAA
@@ -131,7 +155,7 @@ EOF
       sh /stage/fix_openssh8.sh
     fi
     cat >/stage/fix_sshUserSetup.sh <<EOF
-      source /stage/setup.ini
+      source /stage/rac.conf
       cd $GI_HOME/deinstall;
       sed -i.bak 's/BITS=1024/BITS=3072/g' sshUserSetup.sh
 EOF
@@ -142,7 +166,7 @@ EOF
 
 setup_equiv()
 {
-  source /stage/setup.ini
+  source /stage/rac.conf
   change_ssh
 
   expect /stage/setup_user_equ.ini grid   ${GRID_PASSWORD}   ${NODE1_HOSTNAME} ${NODE2_HOSTNAME} ${GI_HOME}/deinstall/sshUserSetup.sh >/tmp/setup_equiv_grid.log
@@ -153,16 +177,16 @@ setup_equiv()
 
 install_cvuqdisk()
 {
-  source /stage/setup.ini
+  source /stage/rac.conf
   rpm -ivh  ${GI_HOME}/cv/rpm/cvuqdisk*.rpm
   scp ${GI_HOME}/cv/rpm/cvuqdisk*.rpm ${NODE2_HOSTNAME}:/stage
   ssh root@${NODE2_HOSTNAME} rpm -ivh /stage/cvuqdisk*.rpm
 }
-source /stage/setup.ini
+source /stage/rac.conf
 
-if [ `hostname` == ${NODE1_HOSTNAME} ] 
+if [ "$(hostname -s)" = "${NODE1_HOSTNAME}" ] 
 then
-  make_gi_installation ;
+ if [ "${GI_SKIP_SETUP:-}" != 1 ]; then
   # setup ssh equivalence (node1 only)
   echo "-----------------------------------------------------------------"
   echo -e "${INFO}`date +%F' '%T`: Setup  equivalence"
@@ -185,7 +209,12 @@ then
   echo "-----------------------------------------------------------------"
 
   su - grid -c "sh /stage/gi_installation.sh" > /tmp/gi_install.log 2>&1
+ fi
 
+#  if [ $? != 0 ]; then
+#    echo "run gi_installation.sh on   failed."
+#    exit 2
+#  fi
   #-------------------------------------------------------
   echo "-----------------------------------------------------------------"
   echo -e "${INFO}`date +%F' '%T`: root.sh node1"

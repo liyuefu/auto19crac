@@ -1,10 +1,35 @@
 #!/bin/bash
 
 make_RDBMS_software_installation() {
+source /stage/rac.conf
+ONEOFFPATCH=""
+if [ -n "$GI_MRP" ]; then
+    ONEOFFPATCH="${ONEOFFPATCH}/stage/patch/${GI_MRP}/${GI_MRP},"
+fi
+
+if [ -n "$DB_DPBP" ]; then
+    ONEOFFPATCH="${ONEOFFPATCH}/stage/patch/${DB_DPBP}/${DB_DPBP},"
+fi
+
+if [ -n "$OJVM" ]; then
+    ONEOFFPATCH="${ONEOFFPATCH}/stage/patch/${OJVM}/${OJVM},"
+fi
+
+if [ -n "${DB_ONEOFF:-}" ]; then
+    ONEOFFPATCH="${ONEOFFPATCH}$(echo "$DB_ONEOFF" | tr ',' '\n' | sed 's|.*|/stage/patch/&/&|' | paste -sd,),"
+fi
+
+
+ONEOFFPATCH=${ONEOFFPATCH%,}
+
+if [ -n "$ONEOFFPATCH" ]; then
+    ONEOFFPATCH="-applyOneOffs ${ONEOFFPATCH}"
+fi
+
 cat > /stage/RDBMS_software_installation.sh <<EOF
-source /stage/setup.ini
-OSVER=`cat /etc/redhat-release  | awk '{ print $(NF-1) }' | awk -F. '{ print $1 }'`
-if [  \$OSVER == 9 ] ; then
+source /stage/rac.conf
+OSVER=`sed -n 's/^VERSION_ID="\{0,1\}\([0-9]*\).*/\1/p' /etc/os-release`
+if [  \$OSVER == 9 ] || [  \$OSVER == 10 ] ; then
    cat /etc/os-release  |grep ^NAME |grep "Oracle Linux"
    if [ \$? -eq 0 ];then
       export CV_ASSUME_DISTID=OL8 
@@ -20,8 +45,7 @@ elif [  \$OSVER == 8 ] ; then
    fi
 fi
 
-
-${DB_HOME}/runInstaller -applyRU /stage/patch/${GI_RU}/${GI_RU}  -applyOneOffs /stage/patch/${GI_MRP}/${GI_MRP},/stage/patch/${DB_DPBP}/${DB_DPBP}  -ignorePrereq -waitforcompletion -silent \\
+${DB_HOME}/runInstaller -applyRU /stage/patch/${GI_RU}/${GI_RU}  $ONEOFFPATCH -ignorePrereq -waitforcompletion -silent \\
         -responseFile ${DB_HOME}/install/response/db_install.rsp \\
         oracle.install.option=INSTALL_DB_SWONLY \\
         ORACLE_HOSTNAME=${ORACLE_HOSTNAME} \\
@@ -46,9 +70,9 @@ ${DB_HOME}/runInstaller -applyRU /stage/patch/${GI_RU}/${GI_RU}  -applyOneOffs /
 EOF
 }
 
-source /stage/setup.ini
+source /stage/rac.conf
 
-if [ `hostname` == ${NODE1_HOSTNAME} ] 
+if [ "$(hostname -s)" = "${NODE1_HOSTNAME}" ] 
 then
 
   # install rdbms software 
