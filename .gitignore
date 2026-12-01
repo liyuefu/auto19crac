@@ -1,3 +1,6 @@
 .agents/
 .codex/
 .git/
+
+# Oracle 安装包/补丁（软链接，授权限制）
+*.zip
