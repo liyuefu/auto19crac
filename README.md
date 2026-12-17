@@ -101,3 +101,24 @@ ASM_FORCE=1 ./00_install_rac.sh 22                 # 共享盘上有旧签名，
 - 共享盘按唯一标识匹配：dm 设备用 `DM_UUID`，普通盘用 `ID_SERIAL`（VMware 需开启 `disk.EnableUUID`）。多路径的单条路径（`/dev/sdX`）会被拒绝，请用 `/dev/mapper/<别名>`。
 - `rac.conf` 里是明文密码，装完后修改或删除 `/stage/rac.conf`（两节点）。
 - SELinux、THP 的启动参数需要重启生效；装完找维护窗口重启一次两节点。
+
+## 分支
+
+本仓库有 3 个分支，各自是独立的产品线，**互不合并**；共同的修改用 `cherry-pick` 搬到其他分支。
+
+| 分支 | 用途 | 入口 | 配置 |
+|---|---|---|---|
+| `main` | **生产环境版**（本分支）：两台已装好 OS 的服务器，在节点1以 root 执行，不建虚拟机 | `00_install_rac.sh` | `rac.conf` |
+| `auto19ckvmrac` | **KVM 一键版**：宿主机（Manjaro + libvirt）建两台虚拟机，再装 RAC | `00_install_all.sh` | `rac.conf` |
+| `auto19crac-classic` | **经典版**（旧）：手工按步骤 01…09 执行 | `01_create_vm.sh` … `09-createdb.sh` | `config.ini` → `setup.ini` |
+
+```
+2026-07-03  经典版基线
+   ├──────────────► auto19crac-classic
+2026-11-29  重写为 KVM 一键安装脚本（rac.conf + 编号步骤脚本）
+   ├──────────────► auto19ckvmrac
+2026-11-29  改成生产环境版：节点1直接执行，不建虚拟机（PR #1 合并）
+   └──────────────► main
+```
+
+main 由 auto19ckvmrac 派生：去掉宿主机建虚拟机的 `1x` 脚本，增加 `10_precheck_ALL_NODES.sh`，共享盘改为按唯一标识生成 udev 规则（`22_sharedisk_ALL_NODES.sh`）。两个分支的 `2x` 装 RAC 脚本和 `9x` 清理脚本同名、大部分相同（`23`、`25`、`26`、`92` 完全一致），修改时注意两边同步。
